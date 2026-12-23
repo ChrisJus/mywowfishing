@@ -4,13 +4,17 @@
 # Create_Date :2026-05-07
 # Description :wow fishing script
 # IDE         :PyCharm
+import json
 import random
 import sys
 import threading
 import time
 import tkinter as tk
 from collections import deque
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from tkinter.scrolledtext import ScrolledText
+from typing import NamedTuple
 
 import numpy as np
 import Quartz
@@ -31,6 +35,7 @@ TIMEOUT = 120
 START_DELAY = 2
 KEY_TO_PRESS = '0'
 THRESHOLD_DEFAULT = 0.089
+SETTINGS_PATH = Path.home() / 'Library' / 'Application Support' / 'AudioDetectionTool' / 'settings.json'
 RECENT_PEAK_WINDOW = 12
 ENABLE_SYSTEM_AUDIO_FALLBACK = False
 TARGET_APP_HINTS = ['Wow', 'World of Warcraft', 'Warcraft', '魔兽世界']
@@ -73,7 +78,6 @@ KEY_CODE_MAP = {
     'n': 45,
     'm': 46,
     'space': 49,
-    ' ': 49,
 }
 
 
@@ -144,9 +148,49 @@ def _build_recording_session(on_buffer):
 
 def normalize_key(key):
     normalized = key.strip().lower()
-    if normalized in {'space', '空格'}:
+    if key == ' ' or normalized in {'space', '空格'}:
         return 'space'
     return normalized
+
+
+class Settings(NamedTuple):
+    key: str = KEY_TO_PRESS
+    threshold: float = THRESHOLD_DEFAULT
+
+
+def parse_settings(key, threshold):
+    key = normalize_key(key) if isinstance(key, str) else None
+    if key not in KEY_CODE_MAP:
+        raise ValueError('不支持的快捷键，请输入单个字母、数字或空格')
+    try:
+        if isinstance(threshold, bool):
+            raise ValueError
+        value = float(threshold)
+        if not 0 <= value <= 1:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('阈值必须是 0 到 1 之间的数字') from None
+    return Settings(key, value)
+
+
+def load_settings():
+    try:
+        data = json.loads(SETTINGS_PATH.read_text(encoding='utf-8'))
+        return parse_settings(data['key'], data['threshold'])
+    except FileNotFoundError:
+        return Settings()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f'无法读取设置，已使用默认值：{exc}')
+        return Settings()
+
+
+def write_settings(settings):
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # Replace both values together, keeping the previous file if writing fails.
+    with TemporaryDirectory(dir=SETTINGS_PATH.parent) as folder:
+        temp = Path(folder) / SETTINGS_PATH.name
+        temp.write_text(json.dumps(settings._asdict(), indent=2), encoding='utf-8')
+        temp.replace(SETTINGS_PATH)
 
 
 def press_key_to_pid(pid, key=KEY_TO_PRESS):
@@ -266,15 +310,16 @@ class FishingApp:
     def __init__(self):
         self.root = tk.Tk()
         self.root.title('钓鱼')
-        self.root.geometry('500x300')
-        self.root.minsize(500, 300)
+        self.root.geometry('500x340')
+        self.root.minsize(500, 340)
         self.root.resizable(True, True)
 
         self.stop_event = threading.Event()
         self.worker = None
         self.status_var = tk.StringVar(value='未启动')
-        self.threshold_var = tk.DoubleVar(value=THRESHOLD_DEFAULT)
-        self.key_var = tk.StringVar(value=KEY_TO_PRESS)
+        self.settings = load_settings()
+        self.threshold_var = tk.StringVar(value=str(self.settings.threshold))
+        self.key_var = tk.StringVar(value=self.settings.key)
 
         button_frame = tk.Frame(self.root)
         button_frame.pack(pady=20)
@@ -289,11 +334,18 @@ class FishingApp:
         settings_frame = tk.Frame(self.root)
         settings_frame.pack(pady=2)
 
-        tk.Label(settings_frame, text='阈值(0~1)').grid(row=0, column=0, padx=4, pady=2, sticky='e')
-        tk.Entry(settings_frame, textvariable=self.threshold_var, width=8).grid(row=0, column=1, padx=4, pady=2)
-
-        tk.Label(settings_frame, text='按键').grid(row=1, column=0, padx=4, pady=2, sticky='e')
-        tk.Entry(settings_frame, textvariable=self.key_var, width=8).grid(row=1, column=1, padx=4, pady=2)
+        tk.Label(settings_frame, text='快捷键').grid(row=0, column=0, padx=4)
+        tk.Entry(settings_frame, textvariable=self.key_var, width=6).grid(row=0, column=1, padx=4)
+        tk.Label(settings_frame, text='阈值 (0~1)').grid(row=0, column=2, padx=4)
+        tk.Entry(settings_frame, textvariable=self.threshold_var, width=8).grid(row=0, column=3, padx=4)
+        self.save_button = tk.Button(settings_frame, text='保存', command=self.save_settings)
+        self.save_button.grid(row=0, column=4, padx=4)
+        self.reset_button = tk.Button(settings_frame, text='恢复默认', command=self.reset_settings)
+        self.reset_button.grid(row=0, column=5, padx=4)
+        self.settings_note = tk.StringVar(value='快捷键支持单个字母、数字或空格 (space)')
+        tk.Label(self.root, textvariable=self.settings_note, wraplength=470).pack(pady=3)
+        for var in (self.key_var, self.threshold_var):
+            var.trace_add('write', lambda *_: self.settings_note.set('修改后点击保存，下次打开时自动加载'))
 
         self.log_text = ScrolledText(self.root, width=56, height=7, wrap=tk.WORD)
         self.log_text.pack(side=tk.BOTTOM, pady=8)
@@ -349,16 +401,33 @@ class FishingApp:
             time.sleep(min(0.1, end_time - time.time()))
         return self.stop_event.is_set()
 
+    def read_inputs(self):
+        return parse_settings(self.key_var.get(), self.threshold_var.get())
+
+    def reset_settings(self):
+        self.key_var.set(KEY_TO_PRESS)
+        self.threshold_var.set(str(THRESHOLD_DEFAULT))
+        self.settings_note.set('已恢复默认值，点击保存后下次打开仍使用默认值')
+
+    def save_settings(self):
+        try:
+            settings = self.read_inputs()
+            write_settings(settings)
+        except (ValueError, OSError) as exc:
+            self.settings_note.set(f'保存失败：{exc}')
+            return
+        self.settings = settings
+        self.key_var.set(settings.key)
+        self.threshold_var.set(str(settings.threshold))
+        self.settings_note.set(f'已保存快捷键 {settings.key}，阈值 {settings.threshold}')
+
     def start(self):
         if self.worker and self.worker.is_alive():
             return
 
         try:
-            key = normalize_key(self.key_var.get())
-            if key not in KEY_CODE_MAP:
-                raise ValueError(f'不支持的按键：{self.key_var.get()}')
-            self.key_var.set(key)
-        except Exception as exc:
+            self.settings = self.read_inputs()
+        except ValueError as exc:
             self.set_status(f'错误：{exc}')
             return
 
@@ -373,17 +442,16 @@ class FishingApp:
 
     def run_script(self):
         try:
-            target_key = normalize_key(self.key_var.get())
             target_pid = find_target_pid()
             self.set_status(f'目标进程 PID: {target_pid}')
             self.set_status(f'启动后等待 {START_DELAY} 秒...')
             if self.sleep_interruptible(START_DELAY):
                 return
 
-            press_key_to_pid(target_pid, target_key)
+            press_key_to_pid(target_pid, self.settings.key)
 
             while not self.stop_event.is_set():
-                threshold = float(self.threshold_var.get())
+                threshold = self.settings.threshold
                 self.set_status(f'监听中，最长 {TIMEOUT} 秒，阈值 {threshold:.4f}...')
                 result = listen(self.stop_event, threshold=threshold)
 
@@ -391,16 +459,16 @@ class FishingApp:
                     break
 
                 if result:
-                    self.set_status(f'检测到声音，按 {target_key}')
-                    press_key_to_pid(target_pid, target_key)
+                    self.set_status(f'检测到声音，按 {self.settings.key}')
+                    press_key_to_pid(target_pid, self.settings.key)
                     sleep_time = random.uniform(1, 3)
-                    self.set_status(f'等待 {sleep_time:.2f} 秒后再次按 {target_key}')
+                    self.set_status(f'等待 {sleep_time:.2f} 秒后再次按 {self.settings.key}')
                     if self.sleep_interruptible(sleep_time):
                         break
-                    press_key_to_pid(target_pid, target_key)
+                    press_key_to_pid(target_pid, self.settings.key)
                 else:
-                    self.set_status(f'{TIMEOUT} 秒未检测到声音，重复按 {target_key}')
-                    press_key_to_pid(target_pid, target_key)
+                    self.set_status(f'{TIMEOUT} 秒未检测到声音，重复按 {self.settings.key}')
+                    press_key_to_pid(target_pid, self.settings.key)
         except Exception as exc:
             self.set_status(f'错误：{exc}')
         finally:

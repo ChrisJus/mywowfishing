@@ -24,7 +24,7 @@
 ### 主要功能
 
 - Tkinter 图形窗口：包含「启动」「停止」按钮。
-- 可在窗口中配置音量阈值。
+- 可在窗口中修改快捷键和音量阈值，点击「保存」后下次打开自动加载。
 - 使用 `catap` 捕获目标进程音频。
 - 目标音频进程找不到时，自动回退到系统音频捕获。
 - 日志会打印当前音量和最近一段音量峰值，便于调试。
@@ -37,7 +37,7 @@
 TIMEOUT = 120
 START_DELAY = 2
 KEY_TO_PRESS = '0'
-THRESHOLD_DEFAULT = 0.05
+THRESHOLD_DEFAULT = 0.089
 RECENT_PEAK_WINDOW = 12
 TARGET_APP_HINTS = ['Wow', 'World of Warcraft', 'Warcraft', '魔兽世界']
 TARGET_AUDIO_HINTS = ['Wow', 'World of Warcraft', 'Warcraft', 'Battle.net', 'wxplayer', '魔兽世界']
@@ -111,7 +111,14 @@ source .venv/bin/activate
 python fishing.py
 ```
 
-窗口出现后点击「启动」。
+窗口打开后，可直接点击「启动」，也可以先调整设置。
+
+- **快捷键** 默认为 `0`。输入单个英文字母、数字或 `space`（也可输入「空格」）。
+- **阈值** 默认为 `0.089`，可输入 0 到 1 之间的数字，包含 0 和 1。
+- 点击「保存」会将两项设置一起写入 `~/Library/Application Support/AudioDetectionTool/settings.json`。输入无效时会显示提示，原设置保持不变。
+- 点击「恢复默认」可将输入框重置为 `0` 和 `0.089`。如需保留默认值，请再点击「保存」。
+
+启动时会使用当前输入的值。运行中点击「保存」后，新快捷键用于下一次按键，新阈值从下一轮监听开始生效。未保存的修改不会保留到下次打开。
 
 ### 使用建议
 
@@ -189,7 +196,7 @@ Current workflow:
 ### Features
 
 - Tkinter GUI with `Start` and `Stop` buttons.
-- Configurable audio threshold in the GUI.
+- Editable shortcut and audio threshold, restored on launch after clicking Save.
 - Uses `catap` to capture target process audio.
 - Falls back to system audio capture if the target audio process is not found.
 - Prints live volume and recent peak values for debugging.
@@ -202,7 +209,7 @@ Configuration is near the top of `fishing.py`:
 TIMEOUT = 120
 START_DELAY = 2
 KEY_TO_PRESS = '0'
-THRESHOLD_DEFAULT = 0.05
+THRESHOLD_DEFAULT = 0.089
 RECENT_PEAK_WINDOW = 12
 TARGET_APP_HINTS = ['Wow', 'World of Warcraft', 'Warcraft', '魔兽世界']
 TARGET_AUDIO_HINTS = ['Wow', 'World of Warcraft', 'Warcraft', 'Battle.net', 'wxplayer', '魔兽世界']
@@ -274,7 +281,11 @@ source .venv/bin/activate
 python fishing.py
 ```
 
-When the window appears, click `Start`.
+Enter a shortcut (one letter, digit, or `space`, default `0`) and a threshold from 0 to 1 inclusive (default `0.089`). Click **保存** (Save) to store both in `~/Library/Application Support/AudioDetectionTool/settings.json`. Invalid input leaves the previous settings intact.
+
+**恢复默认** (Restore defaults) resets the fields to `0` and `0.089`. Click **保存** again to keep those defaults.
+
+**启动** (Start) uses the current inputs. If you save while running, the next key event uses the new shortcut and the next listening session uses the new threshold. Only saved values are restored on launch.
 
 ### Usage Tips
 
